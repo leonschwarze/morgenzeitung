@@ -37,6 +37,7 @@ def standard(cfg: dict) -> dict:
     b.setdefault("breite", 1000)
     b.setdefault("qualitaet", 70)
     b.setdefault("infografiken", False)
+    b.setdefault("web_farbe", True)      # Web-Ausgabe: zusätzlich Farb-Fotos fürs iPad
     return b
 
 
@@ -56,8 +57,14 @@ def grauwert_stufen(img) -> int:
     return sum(1 for i in range(0, 256, 4) if sum(hist[i:i + 4]) > gesamt * 0.002)
 
 
-def aufbereiten(roh: bytes, b: dict, beschreibung: str = "") -> bytes | None:
-    """Gibt fertiges JPEG zurück – oder None, wenn das Bild nicht in die Zeitung soll."""
+def aufbereiten_beide(roh: bytes, b: dict, beschreibung: str = "",
+                      farbe: bool = False) -> tuple[bytes, bytes | None] | None:
+    """Prüft das Bild und gibt (Graustufen-JPEG, Farb-JPEG) zurück – oder None, wenn
+    das Bild nicht in die Zeitung soll. Das Farb-JPEG gibt es nur mit farbe=True (sonst None).
+
+    Warum in einem Schritt? Das Farbbild muss schon beim Dekodieren in Farbe vorliegen:
+    Mit draft("L") würde der JPEG-Decoder die Farbe sofort wegwerfen. Deshalb wird einmal
+    in RGB dekodiert und beide Fassungen werden daraus abgeleitet."""
     from PIL import Image, ImageOps
     if not b["infografiken"] and ist_grafik_laut_text(beschreibung):
         log.info("    Bild übersprungen (Grafik laut Text): %s", beschreibung[:50])
@@ -67,7 +74,7 @@ def aufbereiten(roh: bytes, b: dict, beschreibung: str = "") -> bytes | None:
         if getattr(img, "is_animated", False):
             return None
         # JPEG direkt verkleinert dekodieren: spart auf dem Pi viel Speicher und Zeit
-        img.draft("L", (b["breite"], b["breite"]))
+        img.draft("RGB" if farbe else "L", (b["breite"], b["breite"]))
         img = ImageOps.exif_transpose(img)
     except Exception as e:
         log.info("    Bild nicht lesbar (%s)", e)
@@ -82,13 +89,25 @@ def aufbereiten(roh: bytes, b: dict, beschreibung: str = "") -> bytes | None:
     if not b["infografiken"] and grauwert_stufen(img) < GRAFIK_GRENZE and not FOTO_WOERTER.search(beschreibung):
         log.info("    Bild übersprungen (sieht aus wie eine Grafik)")
         return None
-    img = img.convert("L")
-    if w > b["breite"]:
+    if w > b["breite"]:                                    # erst verkleinern, dann ableiten
         img = img.resize((b["breite"], round(h * b["breite"] / w)), Image.LANCZOS)
-    img = ImageOps.autocontrast(img, cutoff=0.5)           # flaue Fotos wirken auf E-Ink sonst grau
-    puffer = io.BytesIO()
-    img.save(puffer, "JPEG", quality=b["qualitaet"], optimize=True, progressive=False)
-    return puffer.getvalue()
+
+    def jpeg(bild) -> bytes:
+        puffer = io.BytesIO()
+        bild.save(puffer, "JPEG", quality=b["qualitaet"], optimize=True, progressive=False)
+        return puffer.getvalue()
+
+    # Graustufen: Autokontrast, flaue Fotos wirken auf E-Ink sonst grau
+    grau = jpeg(ImageOps.autocontrast(img.convert("L"), cutoff=0.5))
+    # Farbe: kein Autokontrast – der würde die Farbbalance verschieben
+    bunt = jpeg(img.convert("RGB")) if farbe else None
+    return grau, bunt
+
+
+def aufbereiten(roh: bytes, b: dict, beschreibung: str = "") -> bytes | None:
+    """Gibt fertiges Graustufen-JPEG zurück – oder None, wenn das Bild nicht in die Zeitung soll."""
+    ergebnis = aufbereiten_beide(roh, b, beschreibung, farbe=False)
+    return ergebnis[0] if ergebnis else None
 
 
 # --------------------------------------------------------------------------- Einbau in Artikel
@@ -129,19 +148,27 @@ def unterschrift_finden(img) -> str:
     return " ".join(" ".join(teile).split())[:400]
 
 
-def einsetzen(html_text: str, roh: list[tuple[bytes, str]], b: dict) -> tuple[str, list[bytes]]:
-    """Platzhalter BILD:n → aufbereitete Bilder. Verworfene Bilder verschwinden samt Unterschrift."""
+def einsetzen(html_text: str, roh: list[tuple[bytes, str]], b: dict,
+              farbig: list | None = None) -> tuple[str, list[bytes]]:
+    """Platzhalter BILD:n → aufbereitete Bilder. Verworfene Bilder verschwinden samt Unterschrift.
+
+    Gibt man eine Liste als `farbig` mit, wird sie parallel zur Rückgabeliste mit den
+    Farb-JPEGs gefüllt (gleicher Index) – sofern `web_farbe` eingeschaltet ist. So bleibt
+    die Rückgabe für den EPUB-Bau unverändert."""
     fertig = []
+    farbe = bool(b.get("web_farbe")) and farbig is not None
     for nr, (daten, unterschrift) in enumerate(roh):
         muster = re.compile(r'<figure class="bild"><img src="BILD:%d"[^>]*/>(<figcaption>.*?</figcaption>)?</figure>' % nr,
                             re.S)
-        jpeg = None
+        beide = None
         if b["aktiv"] and len(fertig) < b["max_pro_artikel"] and b.get("_verbraucht", 0) < b["max_gesamt"]:
-            jpeg = aufbereiten(daten, b, unterschrift) if daten else None
-        if jpeg is None:
+            beide = aufbereiten_beide(daten, b, unterschrift, farbe=farbe) if daten else None
+        if beide is None:
             html_text = muster.sub("", html_text)
             continue
         html_text = html_text.replace(f'src="BILD:{nr}"', f'src="BILDNR:{len(fertig)}"', 1)
-        fertig.append(jpeg)
+        fertig.append(beide[0])
+        if farbe:
+            farbig.append(beide[1])
         b["_verbraucht"] = b.get("_verbraucht", 0) + 1
     return html_text, fertig

@@ -71,7 +71,9 @@ def lade_config(pfad=None) -> dict:
     z.setdefault("ausgabe_ordner", str(DATEN_ORDNER / "ausgaben"))
     z.setdefault("aufbewahren_tage", 7)
     import bilder
+    import web
     bilder.standard(cfg)
+    web.standard(cfg)
     for q in cfg.get("quelle", []):
         q.setdefault("artikel", 2)
         q.setdefault("modus", "volltext")
@@ -99,6 +101,7 @@ class Artikel:
     kurz: bool = False             # True = nur Titel + Teaser ("Kurz notiert")
     sprache: str = "de"
     bilder: list = field(default_factory=list)   # fertige JPEGs, im HTML als BILDNR:n referenziert
+    bilder_farbe: list = field(default_factory=list)  # dieselben Bilder in Farbe (Web-Ausgabe), gleicher Index
     bild_quellen: list = field(default_factory=list)  # [(url, unterschrift)] – noch nicht geladen
     notizen: list = field(default_factory=list)
 
@@ -282,7 +285,8 @@ def bilder_laden(art: Artikel, netz, b: dict):
             log.info("    Bild nicht geladen (%s)", e)
             roh.append((None, unterschrift))
     roh += [(None, u) for _, u in art.bild_quellen[len(roh):]]   # Rest: Platzhalter entfernen
-    art.html, art.bilder = bilder.einsetzen(art.html, roh, b)
+    art.bilder_farbe = []
+    art.html, art.bilder = bilder.einsetzen(art.html, roh, b, farbig=art.bilder_farbe)
     if art.bilder:
         log.info("    %d Bild(er)", len(art.bilder))
 
@@ -367,6 +371,10 @@ def downloadseite(cfg: dict, ordner: Path):
                 zeilen.append("<h2>Ältere Ausgaben</h2>")
         else:
             zeilen.append(f'<p><a href="{name}">{datum_lang(d)}</a></p>')
+    if (ordner / "web" / "index.html").exists():       # direkt unter dem Knopf "Heute laden"
+        zeilen.insert(1 if zeilen else 0,
+                      '<p><a class="web" href="web/">Im Browser lesen<br>'
+                      '<small>Web-Ausgabe für das iPad</small></a></p>')
     seite = f"""<!DOCTYPE html>
 <html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -374,8 +382,9 @@ def downloadseite(cfg: dict, ordner: Path):
 <style>
 body {{ font-family: serif; margin: 2em; font-size: 1.3em; }}
 a {{ color: #000; }}
-a.heute {{ display: block; border: 3px solid #000; padding: 1em; text-align: center;
+a.heute, a.web {{ display: block; border: 3px solid #000; padding: 1em; text-align: center;
           font-size: 1.6em; font-weight: bold; text-decoration: none; }}
+a.web {{ border-width: 1px; font-size: 1.1em; margin-bottom: 1em; }}
 h2 {{ font-size: 1em; margin-top: 2em; border-bottom: 1px solid #000; }}
 </style></head><body>
 <h1>{html.escape(cfg["zeitung"]["titel"])}</h1>
@@ -413,9 +422,11 @@ def ausgabe_artikel(cfg: dict, abschnitt: str, heute: datetime) -> list[Artikel]
     import bilder
     ergebnis = []
     for a in gewaehlt:
-        text, jpegs = bilder.einsetzen(a["html"], a.get("bilder_roh", []), cfg["bilder"])
+        farbige = []
+        text, jpegs = bilder.einsetzen(a["html"], a.get("bilder_roh", []), cfg["bilder"], farbig=farbige)
         ergebnis.append(Artikel(AUSGABEN[abschnitt], a["titel"], "", None, html=text,
                                 woerter=a["woerter"], ressort=a["ressort"], bilder=jpegs,
+                                bilder_farbe=farbige,
                                 anriss=a.get("vorspann", ""), autor=a.get("autor", ""),
                                 dachzeile=a.get("dachzeile", ""), bereich=ac["bereich"]))
     return ergebnis
@@ -480,6 +491,13 @@ def main(argv=None) -> int:
     ordner = Path(cfg["zeitung"]["ausgabe_ordner"]).expanduser()
     pfad = epub_bauen(cfg, auswahl, ordner, heute)
     aufraeumen(ordner, cfg["zeitung"]["aufbewahren_tage"])
+
+    if cfg["web"]["aktiv"]:
+        import web
+        try:
+            web.bauen(cfg, auswahl, ordner, heute)
+        except Exception:                      # das EPUB ist fertig – die Web-Ausgabe darf es nicht kippen
+            log.exception("Web-Ausgabe fehlgeschlagen (das EPUB ist trotzdem fertig)")
 
     downloadseite(cfg, ordner)
     return 0

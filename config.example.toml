@@ -21,6 +21,11 @@ max_gesamt = 40              # Obergrenze pro Ausgabe (schont Tolino und Pi)
 breite = 1000                # Pixel; der Tolino zeigt ca. 1000–1200 px in der Breite
 qualitaet = 70               # JPEG-Qualität: 60–80 ist auf E-Ink nicht zu unterscheiden
 infografiken = false         # Diagramme, Karten, Tabellen weglassen
+web_farbe = true             # Web-Ausgabe: Fotos in Farbe (zusätzlich ca. 2–3 MB pro Ausgabe); false = Graustufen wie im EPUB
+
+[web]
+aktiv = true                 # zusätzlich eine Ausgabe für den Browser bauen (iPad): http://<IP-des-Pi>:8080/web/
+# aufbewahren_tage = 7       # Standard: wie bei den EPUBs (aufbewahren_tage oben)
 
 # ---------------------------------------------------------------------------
 # Quellen. Reihenfolge = Reihenfolge in der Zeitung und Priorität beim Auswählen.

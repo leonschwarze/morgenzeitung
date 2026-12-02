@@ -21,6 +21,7 @@ zugänglichen Feeds. Fehlt die SZ an einem Morgen, springt die Tagesschau ein.
 | `morgenzeitung.py` | Nachrichten holen, auswählen, EPUB bauen |
 | `bilder.py` | Fotos in Graustufen umwandeln, verkleinern, Infografiken aussortieren |
 | `layout.py` | Gestaltung: Titelblatt, Inhaltsseite, Artikelseiten, CSS |
+| `web.py` | Web-Ausgabe für den Browser (iPad): Titelseite, Einzelartikel, Farbfotos |
 | `ausgabe.py` | fertige Ausgaben (SZ, ZEIT) holen, zerlegen und Artikel nach Ressorts auswählen |
 | `config.toml` | Quellen, Lesezeit, Titel |
 | `crontab.example` | startet das Programm jeden Morgen |
@@ -208,6 +209,25 @@ sudo systemctl daemon-reload
 
 Danach den Webserver wie unter *Installation* als Benutzer-Dienst einrichten. Das Lesezeichen am
 Tolino bleibt gültig, weil sich Adresse und Port nicht ändern.
+
+## Web-Ausgabe für das iPad
+
+Parallel zum EPUB baut das Programm jeden Morgen eine Ausgabe für den Browser. Sie liegt im
+selben Ordner (`ausgaben/web/<datum>/`) und wird vom vorhandenen Webserver mitgeliefert – es
+ist nichts Neues einzurichten.
+
+- **Adresse:** `http://<IP-des-Pi>:8080/web/` (Übersicht) bzw. über „Im Browser lesen“ auf der
+  Download-Seite. Am iPad: Teilen → *Zum Home-Bildschirm*, dann öffnet sie sich wie eine App.
+- **Aufbau:** Titelseite mit Aufmacher und allen Bereichen, ein Artikel pro Seite, unten
+  Zurück/Weiter in Lesereihenfolge. Hell/Dunkel folgt dem iPad.
+- **Fotos in Farbe** (`web_farbe = true` in `[bilder]`); mit `false` Graustufen wie im EPUB.
+- **Kein JavaScript**, dazu eine Content-Security-Policy: Artikeltexte kommen aus dem Netz und
+  können nichts ausführen. Nur im Heimnetz erreichbar, nicht ins Internet stellen.
+- Abschalten: `[web] aktiv = false`. Alte Ausgaben räumt das Programm nach `aufbewahren_tage` auf.
+- Scheitert die Web-Ausgabe, steht der Fehler im Log – das EPUB ist trotzdem fertig.
+
+Nach `git pull` die neue Option aus `config.example.toml` übernehmen; ohne sie gelten die
+Standardwerte (Web-Ausgabe an, Farbe an).
 
 ## Am Tolino
 
